@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RPS over WhatsApp</title>
+  <style>
+    :root{
+      --bg:#0b141a; --panel:#111b21; --border:#2a3942;
+      --text:#e9edef; --muted:#8696a0; --accent:#25d366;
+      --btn:#1f2c33; --btn2:#24343c;
+    }
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;}
+    body{
+      margin:0; min-height:100vh; display:grid; place-items:center;
+      background:linear-gradient(180deg,#061018, var(--bg)); color:var(--text); padding:16px;
+    }
+    .card{
+      width:min(520px,100%); background:var(--panel); border:1px solid var(--border);
+      border-radius:18px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.45);
+    }
+    header{
+      padding:14px 16px; border-bottom:1px solid var(--border); display:flex; gap:10px; align-items:center;
+    }
+    .dot{width:10px;height:10px;border-radius:999px;background:var(--accent);}
+    header h1{font-size:14px;margin:0;}
+    header p{font-size:12px;margin:0;color:var(--muted);}
+    main{padding:16px;}
+    .row{display:flex; gap:10px; flex-wrap:wrap;}
+    button{
+      border:1px solid rgba(255,255,255,.10);
+      background:var(--btn);
+      color:var(--text);
+      padding:10px 12px;
+      border-radius:12px;
+      cursor:pointer;
+      font-size:14px;
+      transition:background .15s ease, border-color .15s ease, transform .04s ease;
+      user-select:none;
+    }
+    button:hover{background:var(--btn2); border-color:rgba(255,255,255,.18);}
+    button:active{transform:scale(.99);}
+    button.primary{
+      background:rgba(37,211,102,.15);
+      border-color:rgba(37,211,102,.35);
+    }
+    .box{
+      margin-top:12px; padding:12px; border:1px solid rgba(255,255,255,.08);
+      border-radius:14px; background:rgba(0,0,0,.12);
+    }
+    .label{font-size:12px;color:var(--muted); margin-bottom:6px;}
+    .mono{
+      font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
+      font-size:12px; word-break:break-all; color:rgba(233,237,239,.9);
+    }
+    .status{margin-top:10px; font-size:13px;}
+    .status strong{color:var(--accent);}
+    .small{font-size:12px;color:var(--muted); margin-top:10px; line-height:1.4;}
+    .divider{height:1px;background:var(--border); margin:14px 0;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <header>
+      <div class="dot" aria-hidden="true"></div>
+      <div>
+        <h1>Rock–Paper–Scissors over WhatsApp</h1>
+        <p>Send links via WhatsApp. No app install. No server.</p>
+      </div>
+    </header>
+
+    <main>
+      <div id="view"></div>
+
+      <div class="divider"></div>
+
+      <div class="row">
+        <button id="homeBtn">Home</button>
+        <button id="resetBtn">Reset this device</button>
+      </div>
+
+      <div class="small">
+        Hosting tip: put this file on GitHub Pages/Netlify. The app uses your current page URL as the share link.
+      </div>
+    </main>
+  </div>
+
+<script>
+(() => {
+  const EMOJI = { rock:"🪨", paper:"📄", scissors:"✂️" };
+  const BEATS = { rock:"scissors", scissors:"paper", paper:"rock" };
+
+  const view = document.getElementById("view");
+  const homeBtn = document.getElementById("homeBtn");
+  const resetBtn = document.getElementById("resetBtn");
+
+  function baseUrl() {
+    // Uses the current URL path as the canonical link.
+    // Works great once hosted (GitHub Pages/Netlify).
+    return location.origin + location.pathname;
+  }
+
+  function q() {
+    const p = new URLSearchParams(location.search);
+    return Object.fromEntries(p.entries());
+  }
+
+  function setQuery(params) {
+    const p = new URLSearchParams(params);
+    const url = baseUrl() + (p.toString() ? `?${p}` : "");
+    history.replaceState({}, "", url);
+  }
+
+  function randHex(bytes=16) {
+    const a = new Uint8Array(bytes);
+    crypto.getRandomValues(a);
+    return [...a].map(b => b.toString(16).padStart(2,"0")).join("");
+  }
+
+  async function sha256Hex(str) {
+    const enc = new TextEncoder().encode(str);
+    const buf = await crypto.subtle.digest("SHA-256", enc);
+    const arr = Array.from(new Uint8Array(buf));
+    return arr.map(b => b.toString(16).padStart(2,"0")).join("");
+  }
+
+  function waLink(text) {
+    return "https://wa.me/?text=" + encodeURIComponent(text);
+  }
+
+  function outcome(my, their) {
+    if (my === their) return "Draw 🤝";
+    if (BEATS[my] === their) return "You win ✅";
+    return "You lose ❌";
+  }
+
+  function storeGame(gameId, data) {
+    localStorage.setItem("rpswa:" + gameId, JSON.stringify(data));
+  }
+  function loadGame(gameId) {
+    const raw = localStorage.getItem("rpswa:" + gameId);
+    return raw ? JSON.parse(raw) : null;
+  }
+  function clearAllGames() {
+    Object.keys(localStorage).forEach(k => {
+      if (k.startsWith("rpswa:")) localStorage.removeItem(k);
+    });
+  }
+
+  function renderHome() {
+    setQuery({});
+    view.innerHTML = `
+      <div class="status">Choose your move to create a WhatsApp challenge link.</div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" data-move="rock">${EMOJI.rock} Rock</button>
+        <button class="primary" data-move="paper">${EMOJI.paper} Paper</button>
+        <button class="primary" data-move="scissors">${EMOJI.scissors} Scissors</button>
+      </div>
+
+      <div class="box">
+        <div class="label">What happens next</div>
+        <div class="small">
+          1) You send a challenge link on WhatsApp<br/>
+          2) Friend opens link and sends back their move<br/>
+          3) You open their reply link to see the result, then send a reveal link
+        </div>
+      </div>
+    `;
+
+    view.querySelectorAll("button[data-move]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const myMove = btn.dataset.move;
+        const game = randHex(8);
+        const secret = randHex(16);
+
+        // commit = SHA256(game|myMove|secret)
+        const commit = await sha256Hex(`${game}|${myMove}|${secret}`);
+
+        // Store locally so you can resolve when the reply comes back.
+        storeGame(game, { myMove, secret, commit, createdAt: Date.now() });
+
+        // Challenge link the friend opens:
+        const challengeUrl = `${baseUrl()}?role=friend&game=${encodeURIComponent(game)}&commit=${encodeURIComponent(commit)}`;
+
+        const msg =
+`RPS challenge! Open this link to play:
+${challengeUrl}
+
+(After you pick, WhatsApp will draft your reply automatically.)`;
+
+        // Show details + open WhatsApp
+        renderChallengeCreated({ game, myMove, commit, secret, challengeUrl, msg });
+        window.open(waLink(msg), "_blank");
+      });
+    });
+  }
+
+  function renderChallengeCreated({ game, myMove, commit, secret, challengeUrl, msg }) {
+    view.innerHTML = `
+      <div class="status">Challenge created for game <strong>${game}</strong>.</div>
+
+      <div class="box">
+        <div class="label">Your move (kept on this device until reveal)</div>
+        <div class="mono">${EMOJI[myMove]} ${myMove}</div>
+      </div>
+
+      <div class="box">
+        <div class="label">Challenge link (send this on WhatsApp)</div>
+        <div class="mono">${challengeUrl}</div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="sendChallenge">Open WhatsApp to send</button>
+          <button id="copyChallenge">Copy link</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="label">Commit hash (prevents changing your move later)</div>
+        <div class="mono">${commit}</div>
+      </div>
+
+      <div class="small">
+        When your friend replies, open their reply link. This page will calculate the result and create a reveal link.
+      </div>
+    `;
+
+    document.getElementById("sendChallenge").onclick = () => window.open(waLink(msg), "_blank");
+    document.getElementById("copyChallenge").onclick = async () => {
+      await navigator.clipboard.writeText(challengeUrl);
+      alert("Challenge link copied.");
+    };
+  }
+
+  function renderFriendPick({ game, commit }) {
+    view.innerHTML = `
+      <div class="status">You’ve been challenged! Pick your move to reply on WhatsApp.</div>
+      <div class="box">
+        <div class="label">Game</div>
+        <div class="mono">${game}</div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" data-them="rock">${EMOJI.rock} Rock</button>
+        <button class="primary" data-them="paper">${EMOJI.paper} Paper</button>
+        <button class="primary" data-them="scissors">${EMOJI.scissors} Scissors</button>
+      </div>
+      <div class="small">
+        Your pick will be sent back as a link. The challenger will reveal after you reply.
+      </div>
+    `;
+
+    view.querySelectorAll("button[data-them]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const theirMove = btn.dataset.them;
+
+        // Reply link back to the challenger to open:
+        const replyUrl = `${baseUrl()}?role=resolve&game=${encodeURIComponent(game)}&their=${encodeURIComponent(theirMove)}`;
+
+        const msg =
+`My move is locked in! Open this to resolve:
+${replyUrl}`;
+
+        renderFriendReplyReady({ replyUrl, msg, theirMove, game, commit });
+        window.open(waLink(msg), "_blank");
+      });
+    });
+  }
+
+  function renderFriendReplyReady({ replyUrl, msg, theirMove, game }) {
+    view.innerHTML = `
+      <div class="status">Reply ready: send it on WhatsApp.</div>
+
+      <div class="box">
+        <div class="label">Your move</div>
+        <div class="mono">${EMOJI[theirMove]} ${theirMove}</div>
+      </div>
+
+      <div class="box">
+        <div class="label">Reply link</div>
+        <div class="mono">${replyUrl}</div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="sendReply">Open WhatsApp to send</button>
+          <button id="copyReply">Copy link</button>
+        </div>
+      </div>
+
+      <div class="small">
+        After the challenger resolves, they’ll send you a reveal link so you can verify the outcome.
+      </div>
+    `;
+
+    document.getElementById("sendReply").onclick = () => window.open(waLink(msg), "_blank");
+    document.getElementById("copyReply").onclick = async () => {
+      await navigator.clipboard.writeText(replyUrl);
+      alert("Reply link copied.");
+    };
+  }
+
+  async function renderResolve({ game, their }) {
+    const saved = loadGame(game);
+
+    if (!saved) {
+      view.innerHTML = `
+        <div class="status"><strong>Can’t resolve on this device.</strong></div>
+        <div class="box">
+          <div class="label">Why</div>
+          <div class="small">
+            The challenger’s move is stored locally on the device that created the challenge.
+            Open this link on the same phone/computer you used to create the challenge.
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // Verify commit matches saved data
+    const recomputed = await sha256Hex(`${game}|${saved.myMove}|${saved.secret}`);
+    const ok = (recomputed === saved.commit);
+
+    const result = outcome(saved.myMove, their);
+
+    // Reveal link friend can open to verify + see result
+    const revealUrl = `${baseUrl()}?role=reveal&game=${encodeURIComponent(game)}&my=${encodeURIComponent(saved.myMove)}&secret=${encodeURIComponent(saved.secret)}&their=${encodeURIComponent(their)}`;
+    const msg =
+`Reveal (so you can verify): 
+${revealUrl}`;
+
+    view.innerHTML = `
+      <div class="status">Resolved game <strong>${game}</strong> ${ok ? "✅" : "⚠️"}</div>
+
+      <div class="box">
+        <div class="label">Moves</div>
+        <div class="mono">You: ${EMOJI[saved.myMove]} ${saved.myMove}\nThem: ${EMOJI[their]} ${their}</div>
+      </div>
+
+      <div class="box">
+        <div class="label">Result</div>
+        <div class="status" style="margin:0"><strong>${result}</strong></div>
+      </div>
+
+      <div class="box">
+        <div class="label">Reveal link (send this back on WhatsApp)</div>
+        <div class="mono">${revealUrl}</div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="sendReveal">Open WhatsApp to send</button>
+          <button id="copyReveal">Copy link</button>
+        </div>
+      </div>
+
+      <div class="small">
+        ${ok ? "Commit verified: you couldn’t have changed your move after sending the challenge." :
+               "Commit mismatch: something’s off (wrong device / tampered link / corrupted storage)."}
+      </div>
+    `;
+
+    document.getElementById("sendReveal").onclick = () => window.open(waLink(msg), "_blank");
+    document.getElementById("copyReveal").onclick = async () => {
+      await navigator.clipboard.writeText(revealUrl);
+      alert("Reveal link copied.");
+    };
+  }
+
+  async function renderReveal({ game, my, secret, their }) {
+    const commit = q().commit; // commit might not be present here; we’ll just self-verify if possible
+    const computed = await sha256Hex(`${game}|${my}|${secret}`);
+
+    const result = outcome(my, their);
+
+    view.innerHTML = `
+      <div class="status">Reveal for game <strong>${game}</strong></div>
+
+      <div class="box">
+        <div class="label">Moves</div>
+        <div class="mono">Challenger: ${EMOJI[my]} ${my}\nYou: ${EMOJI[their]} ${their}</div>
+      </div>
+
+      <div class="box">
+        <div class="label">Result</div>
+        <div class="status" style="margin:0"><strong>${result}</strong></div>
+      </div>
+
+      <div class="box">
+        <div class="label">Proof (commit hash from revealed data)</div>
+        <div class="mono">${computed}</div>
+      </div>
+
+      <div class="small">
+        If you saved the original challenge message, compare this hash with the challenge’s commit hash.
+        If they match, the challenger’s move was locked-in at challenge time.
+      </div>
+    `;
+  }
+
+  function route() {
+    const params = q();
+    const role = params.role || "";
+
+    if (!role) return renderHome();
+
+    if (role === "friend") {
+      const game = params.game;
+      const commit = params.commit;
+      if (!game || !commit) return renderHome();
+      return renderFriendPick({ game, commit });
+    }
+
+    if (role === "resolve") {
+      const game = params.game;
+      const their = params.their;
+      if (!game || !their) return renderHome();
+      return renderResolve({ game, their });
+    }
+
+    if (role === "reveal") {
+      const game = params.game;
+      const my = params.my;
+      const secret = params.secret;
+      const their = params.their;
+      if (!game || !my || !secret || !their) return renderHome();
+      return renderReveal({ game, my, secret, their });
+    }
+
+    renderHome();
+  }
+
+  homeBtn.onclick = () => renderHome();
+  resetBtn.onclick = () => {
+    clearAllGames();
+    alert("Cleared locally stored games on this device.");
+    renderHome();
+  };
+
+  route();
+})();
+</script>
+</body>
+</html>
